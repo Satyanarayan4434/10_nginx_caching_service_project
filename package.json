@@ -1,0 +1,16 @@
+{
+  "name": "nginx-cache-lab",
+  "version": "1.0.0",
+  "description": "Developer-side Express origin web app for demonstrating Nginx proxy caching on AWS.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}

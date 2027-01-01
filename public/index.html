@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Cache Lab: Nginx Caching Service Origin</title>
+    <meta name="description" content="Developer workbench for testing Express origin caching headers, ETag revalidation, Vary variants, and Nginx X-Cache-Status responses.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;500&family=Host+Grotesk:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to workbench</a>
+
+    <header class="topbar">
+      <div class="container topbar__inner">
+        <a class="brand" href="./" aria-label="Cache Lab home">
+          <svg class="brand__mark" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="16" height="16" rx="3" stroke="currentColor" stroke-width="1.5"></rect>
+            <path d="M6 7h8M6 10h5M6 13h8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path>
+            <circle cx="13.5" cy="10" r="1.25" fill="currentColor"></circle>
+          </svg>
+          <span class="brand__name">Cache Lab</span>
+        </a>
+
+        <div class="topbar__meta">
+          <span class="chip chip--neutral" id="proxy-chip" role="status" aria-live="polite">Checking origin</span>
+          <span class="topbar__fact">
+            <span class="topbar__label">Instance</span>
+            <span class="measured" id="origin-instance">loading</span>
+          </span>
+          <span class="topbar__fact">
+            <span class="topbar__label">ETag version</span>
+            <span class="measured" id="etag-version-readout">v1</span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <div class="proxy-notice" id="proxy-notice" hidden>
+      <div class="container proxy-notice__inner">
+        <p>Direct origin mode: no <code class="measured">X-Cache-Status</code> header received. Nginx headers appear once deployed behind your reverse proxy.</p>
+      </div>
+    </div>
+
+    <main id="main" class="container main">
+      <div class="intro">
+        <h1>Nginx Cache Lab</h1>
+        <p class="lead">Send real requests to the Express origin, inspect cache headers, and compare cold origin latency against Nginx cache hits.</p>
+      </div>
+
+      <section class="workbench" aria-label="Request builder and response inspector">
+        <aside class="panel panel--controls" aria-label="Request controls">
+          <form id="request-form" novalidate>
+            <fieldset class="field-group">
+              <legend class="field-label">Endpoint policy</legend>
+              <div class="route-list" id="route-list">
+                <label class="route-option">
+                  <input type="radio" name="endpoint" value="public" checked>
+                  <span class="route-option__body">
+                    <span class="route-option__name">Public cached</span>
+                    <span class="route-option__meta measured">/api/cache/public, max-age=60</span>
+                  </span>
+                </label>
+                <label class="route-option">
+                  <input type="radio" name="endpoint" value="short">
+                  <span class="route-option__body">
+                    <span class="route-option__name">Short TTL</span>
+                    <span class="route-option__meta measured">/api/cache/short, max-age=10</span>
+                  </span>
+                </label>
+                <label class="route-option">
+                  <input type="radio" name="endpoint" value="no-store">
+                  <span class="route-option__body">
+                    <span class="route-option__name">Uncacheable</span>
+                    <span class="route-option__meta measured">/api/cache/no-store</span>
+                  </span>
+                </label>
+                <label class="route-option">
+                  <input type="radio" name="endpoint" value="etag">
+                  <span class="route-option__body">
+                    <span class="route-option__name">Conditional ETag</span>
+                    <span class="route-option__meta measured">/api/cache/etag, 304 check</span>
+                  </span>
+                </label>
+                <label class="route-option">
+                  <input type="radio" name="endpoint" value="vary">
+                  <span class="route-option__body">
+                    <span class="route-option__name">Vary by region</span>
+                    <span class="route-option__meta measured">/api/cache/vary, X-Demo-Region</span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            <div class="field-pair">
+              <div class="field-row">
+                <label class="field-label" for="region-select">Region header</label>
+                <select class="control" id="region-select" name="region" disabled>
+                  <option value="us-east-1">us-east-1</option>
+                  <option value="ap-south-1">ap-south-1</option>
+                  <option value="eu-west-1">eu-west-1</option>
+                </select>
+                <p class="field-help" id="region-help">For Vary route.</p>
+              </div>
+
+              <div class="field-row">
+                <label class="field-label" for="delay-input">Origin delay (ms)</label>
+                <input class="control measured" id="delay-input" name="delay" type="number" inputmode="numeric" min="0" max="3000" step="50" value="450" aria-describedby="delay-help">
+                <p class="field-help" id="delay-help">0 to 3000 ms.</p>
+              </div>
+            </div>
+
+            <label class="check-row">
+              <input type="checkbox" id="bypass-check" name="bypass">
+              <span>Send <code class="measured">Cache-Control: no-cache</code></span>
+            </label>
+
+            <div class="action-stack">
+              <button class="btn btn--primary" id="send-btn" type="submit">Send request</button>
+              <div class="action-pair">
+                <button class="btn" id="burst-btn" type="button">Send 2x burst</button>
+                <button class="btn" id="bump-etag-btn" type="button">Bump ETag</button>
+              </div>
+              <button class="btn btn--quiet" id="reset-btn" type="button">Reset origin count</button>
+            </div>
+            <p class="form-status" id="form-status" role="status" aria-live="polite"></p>
+          </form>
+        </aside>
+
+        <div class="panel panel--inspector" aria-label="Latest response inspector">
+          <div class="reading-head">
+            <div class="reading-primary">
+              <p class="reading-prev measured" id="prev-latency" hidden></p>
+              <p class="reading-value measured" id="latency-value">-- ms</p>
+              <p class="reading-caption" id="reading-caption">Round-trip latency measured in the browser.</p>
+            </div>
+            <div class="reading-status">
+              <span class="chip chip--neutral" id="cache-chip">Awaiting request</span>
+              <p class="reading-note" id="cache-note">Pick an endpoint and press Send request.</p>
+            </div>
+          </div>
+
+          <div class="error-banner" id="error-banner" role="alert" hidden>
+            <p id="error-message"></p>
+            <button class="btn" id="retry-btn" type="button">Retry request</button>
+          </div>
+
+          <dl class="metrics-strip" aria-label="Response measurements">
+            <div class="metric">
+              <dt>HTTP status</dt>
+              <dd class="measured" id="metric-status">--</dd>
+            </div>
+            <div class="metric">
+              <dt>Origin request ID</dt>
+              <dd class="measured" id="metric-origin-id">--</dd>
+            </div>
+            <div class="metric">
+              <dt>Generated at</dt>
+              <dd class="measured" id="metric-generated">--</dd>
+            </div>
+            <div class="metric">
+              <dt>Origin hits</dt>
+              <dd class="measured" id="metric-origin-hits">0</dd>
+            </div>
+            <div class="metric">
+              <dt>Client sends</dt>
+              <dd class="measured" id="metric-client-sends">0</dd>
+            </div>
+          </dl>
+
+          <div class="inspector-tabs">
+            <div class="tablist" role="tablist" aria-label="Response details">
+              <button class="tab" type="button" role="tab" id="tab-headers" aria-selected="true" aria-controls="panel-headers">Headers</button>
+              <button class="tab" type="button" role="tab" id="tab-body" aria-selected="false" aria-controls="panel-body" tabindex="-1">Response JSON</button>
+              <button class="tab" type="button" role="tab" id="tab-curl" aria-selected="false" aria-controls="panel-curl" tabindex="-1">Curl check</button>
+            </div>
+
+            <section class="tabpanel" role="tabpanel" id="panel-headers" aria-labelledby="tab-headers">
+              <p class="empty-note" id="headers-empty">Response headers appear here after your first request.</p>
+              <div class="table-wrap" id="headers-table-wrap" hidden>
+                <table class="data-table data-table--headers">
+                  <thead>
+                    <tr>
+                      <th scope="col">Header</th>
+                      <th scope="col">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody id="headers-tbody"></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-body" aria-labelledby="tab-body" hidden>
+              <div class="code-head">
+                <span class="code-label" id="body-label">Captured payload</span>
+                <button class="btn btn--small" id="copy-json-btn" type="button" disabled>Copy JSON</button>
+              </div>
+              <pre class="code-well measured" id="json-pre">No response captured yet.</pre>
+            </section>
+
+            <section class="tabpanel" role="tabpanel" id="panel-curl" aria-labelledby="tab-curl" hidden>
+              <div class="code-head">
+                <span class="code-label">Verify behind Nginx from your terminal</span>
+                <button class="btn btn--small" id="copy-curl-btn" type="button">Copy command</button>
+              </div>
+              <pre class="code-well measured" id="curl-pre"></pre>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-block" aria-labelledby="matrix-heading">
+        <div class="section-head">
+          <h2 id="matrix-heading">Endpoint summary</h2>
+          <p class="section-sub">Compare each policy side by side with origin hit counts read from <code class="measured">/api/stats</code>.</p>
+        </div>
+
+        <div class="panel">
+          <div class="table-wrap">
+            <table class="data-table data-table--summary" id="summary-table">
+              <thead>
+                <tr>
+                  <th scope="col">Endpoint</th>
+                  <th scope="col">Cache-Control</th>
+                  <th scope="col">Latest status</th>
+                  <th scope="col">X-Cache-Status</th>
+                  <th scope="col">Latency</th>
+                  <th scope="col">Origin hits</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody id="summary-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-block" aria-labelledby="trail-heading">
+        <div class="section-head section-head--row">
+          <div>
+            <h2 id="trail-heading">Request trail</h2>
+            <p class="section-sub">Select any entry to load its headers and payload into the inspector above.</p>
+          </div>
+          <button class="btn btn--small" id="clear-log-btn" type="button" disabled>Clear trail</button>
+        </div>
+
+        <div class="panel panel--trail">
+          <p class="empty-note trail-empty" id="trail-empty">No requests recorded yet. Run any endpoint or use Send 2x burst to compare two consecutive responses.</p>
+          <ol class="trail-list" id="trail-list" hidden></ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer__inner">
+        <span>Cache Lab Express origin service</span>
+        <span class="footer__right">Developer app only. Configure Nginx proxy caching and AWS infrastructure separately using <code class="measured">README.md</code>.</span>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>
